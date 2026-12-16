@@ -233,7 +233,7 @@ chrome.webRequest.onHeadersReceived.addListener(d => {
   if (!sniffed.has(d.tabId)) sniffed.set(d.tabId, new Map());
   const m = sniffed.get(d.tabId);
   if (m.has(url)) return;
-  m.set(url, { url, kind: stream ? "video" : undefined, size });
+  m.set(url, { url, kind: stream ? "video" : undefined, size, t: Date.now() });
   if (m.size > 50) m.delete(m.keys().next().value);
   chrome.action.setBadgeBackgroundColor({ tabId: d.tabId, color: "#2563eb" });
   chrome.action.setBadgeText({ tabId: d.tabId, text: String(m.size) });

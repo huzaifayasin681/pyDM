@@ -9,7 +9,8 @@
   // ---------- figure out the post URL for a <video> ----------
   const POST_LINK = [
     /^https?:\/\/(www\.)?tiktok\.com\/@[^/?#]*\/(video|photo)\/\d+/i,
-    /^https?:\/\/(www\.)?instagram\.com\/([\w.]+\/)?(p|reel|reels|tv)\/[\w-]+/i,
+    // not /reels/audio/<id> (the sound's page) - only real post shortcodes
+    /^https?:\/\/(www\.)?instagram\.com\/([\w.]+\/)?(p|reel|reels|tv)\/(?!audio\/)[\w-]{5,}\/?(\?|#|$)/i,
     /^https?:\/\/(www\.)?(x|twitter)\.com\/[^/]+\/status\/\d+/i,
     /^https?:\/\/(www\.|m\.|web\.)?facebook\.com\/(reel\/\d+|watch\/?\?v=\d+|[^/]+\/videos\/[\w.-]+|share\/[rv]\/\w+)/i,
     /^https?:\/\/(www\.)?threads\.(net|com)\/@[^/]+\/post\/[\w-]+/i,
@@ -18,6 +19,8 @@
     /^https?:\/\/(www\.)?youtube\.com\/(shorts\/[\w-]+|watch\?v=[\w-]+)/i,
   ];
   const isPost = u => POST_LINK.some(r => r.test(u || ""));
+  // Scrolling feeds whose posts yt-dlp can read directly
+  const FEED_SITE = /(^|\.)(instagram\.com|tiktok\.com|facebook\.com|x\.com|twitter\.com|threads\.(net|com))$/i;
   const norm = u => {
     try {
       const x = new URL(u, location.href);
@@ -47,6 +50,10 @@
     const here = norm(location.href);
     // A single-post page: the page URL is right.
     if (isPost(here) && document.querySelectorAll("video").length <= 2) return here;
+    // Instagram's reels feed updates the address bar to the reel on screen while
+    // you scroll (and preloads the next reels, so there are always >2 videos).
+    if (isPost(here) && /instagram\.com$/.test(location.hostname) &&
+        /^\/([\w.]+\/)?reels?\//.test(location.pathname) && (!v || v === pick())) return here;
     if (/tiktok\.com$/.test(location.hostname)) {
       const t = tiktokFromIds(v);
       if (t) return t;
@@ -59,6 +66,9 @@
         // Prefer links that look like the post itself (status/video/reel), most common first
         const count = {};
         links.forEach(l => count[l] = (count[l] || 0) + 1);
+        // Several different posts in this container: it's the feed, not the card.
+        // The address bar is a better guess than picking one of them at random.
+        if (Object.keys(count).length > 1 && isPost(here)) return here;
         return Object.keys(count).sort((a, b) => count[b] - count[a])[0];
       }
     }
@@ -158,8 +168,10 @@
 
   // Title for the saved file: the page's video title, without the " | Site name" tail
   function pageTitle() {
+    // document.title first: single-page sites (Instagram, TikTok) update it while
+    // you scroll, but og:title stays the one from the first page load.
     const og = document.querySelector('meta[property="og:title"], meta[name="twitter:title"]');
-    let t = (og && og.content) || document.title || "";
+    let t = document.title || (og && og.content) || "";
     t = t.replace(/\s+[|\-–—]\s+[^|–—]{2,30}$/, "").trim();   // "Movie - SiteName" -> "Movie"
     return t.slice(0, 150);
   }
@@ -198,8 +210,9 @@
     const extra = [...(direct ? [{ url: direct }] : []), ...(Array.isArray(sniffed) ? sniffed : [])];
     const seen = new Set();
     const media = extra.filter(i => !seen.has(i.url) && seen.add(i.url))
-      // streams first (they hold every quality), then the biggest files
-      .sort((a, b) => (b.kind === "video") - (a.kind === "video") || (b.size || 0) - (a.size || 0));
+      // streams first (they hold every quality), then the most recently loaded:
+      // on feeds older entries belong to posts you already scrolled past
+      .sort((a, b) => (b.kind === "video") - (a.kind === "video") || (b.t || 0) - (a.t || 0));
     const mediaButtons = (parent, main) => media.slice(0, 8).forEach((i, n) => {
       const b = add("button", "opt" + (main && n === 0 ? " main" : ""), (main && n === 0 ? "⬇ " : "") + mediaLabel(i), parent);
       b.title = i.url;
@@ -216,7 +229,15 @@
 
     // yt-dlp can't read this page: offer what the browser actually loaded instead
     const unsupported = /unsupported url|no video formats|unable to extract/i.test(fmt.error);
-    if (media.length) {
+    if (media.length && FEED_SITE.test(location.hostname)) {
+      // yt-dlp knows this site, so the error is real (login, rate limit...).
+      // The browser's media list mixes every post seen while scrolling, so it
+      // must not be the automatic choice: it would download an older post.
+      info.textContent = "";
+      add("div", "msg", fmt.error, box);
+      add("div", "t", "Media the browser loaded on this page (newest first, may include other posts):", box);
+      mediaButtons(box, false);
+    } else if (media.length) {
       top.remove();
       info.textContent = title ? "“" + title + "”" : "";
       mediaButtons(box, true);

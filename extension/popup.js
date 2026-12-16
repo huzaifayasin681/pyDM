@@ -164,7 +164,7 @@ function mediaLabel(i) {
     const pageUrl = (res && res.url) || tab.url;
     const isVideoPage = !!(res && res.url) || /youtube|youtu\.be|tiktok|instagram|facebook|vimeo|dailymotion|twitch|x\.com|twitter|reddit/i.test(tab.url);
     const items = await ask({ type: "list", tabId: tab.id });
-    const media = Array.isArray(items) ? items.sort((a, b) => (b.kind === "video") - (a.kind === "video") || (b.size || 0) - (a.size || 0)) : [];
+    const media = Array.isArray(items) ? items.sort((a, b) => (b.kind === "video") - (a.kind === "video") || (b.t || 0) - (a.t || 0)) : [];   // newest first: on feeds older ones are other posts
     const title = (tab.title || "").replace(/\s+[|\-–—]\s+[^|–—]{2,30}$/, "").slice(0, 150);
     if (isVideoPage) {
       $("pageSec").hidden = false;
