@@ -152,6 +152,5 @@ cat <<EOF
   Browser extension (one-time, Chrome/Chromium/Brave/Edge):
     1. chrome://extensions -> turn on Developer mode -> Load unpacked
     2. select:  $DEST/extension
-    3. open the extension's Options and paste this token:
-       $(cat "$HOME/.config/pydm/token" 2>/dev/null || echo "(see ~/.config/pydm/token)")
+    3. done - it connects to PyDM by itself (after updates, click Reload on the extension)
 EOF

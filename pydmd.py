@@ -370,11 +370,14 @@ class Manager:
         """Network drop / server hiccup -> requeue with backoff; resumes where it left off."""
         self.online = online
         transient = (not online) or (TRANSIENT_ERR.search(err) and not PERMANENT_ERR.search(err))
-        n = j.get("retries", 0)
+        n = j.get("retries", 0) or 0
+        if (j.get("done") or 0) > (j.get("retry_done") or 0):
+            n = 0                      # it got further since the last failure: not stuck
+        j["retry_done"] = j.get("done") or 0
         if transient and n < MAX_AUTO_RETRIES:
             if online:
                 n += 1
-            delay = min(300, 5 * 2 ** min(n, 6)) if online else 15
+            delay = min(60, 5 * 2 ** min(n, 4)) if online else 15   # 10s, 20s, 40s, then every minute
             j["retries"] = n
             j["status"], j["error"] = "queued", ""
             j["start_at"] = time.time() + delay
@@ -425,8 +428,9 @@ class Manager:
         def upd():
             while not running.wait(0.5):
                 try:
-                    j["size"] = d.size or 0
-                    j["done"] = d.done_bytes() if d.segs else 0
+                    if d.segs:              # keep the last progress while reconnecting
+                        j["size"] = d.size or 0
+                        j["done"] = d.done_bytes()
                     j["speed"] = int(d.speed)
                     if d.final:
                         j["name"] = os.path.basename(d.final)

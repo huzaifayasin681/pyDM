@@ -192,6 +192,7 @@ class Download:
                 new.active = True
                 self.segs.append(new)
                 return new
+            self.live = getattr(self, "live", 1) - 1
         return None
 
     def done_bytes(self):
@@ -221,24 +222,49 @@ class Download:
             if seg.remaining > 0 and not self.stop.is_set():
                 raise IOError("connection closed early")
 
+    def _drop_worker(self):
+        """Retire this connection if others are still running (server limits
+        connections / one connection keeps failing). False if it's the last one."""
+        with self.lock:
+            if self.live > 1:
+                self.live -= 1
+                self.dropped += 1
+                return True
+            return False
+
     def worker(self, fd):
         while not self.stop.is_set():
             seg = self.claim()
-            if seg is None:
+            if seg is None:              # nothing left (claim() retired us)
                 return
             delay = 1.0
             for attempt in range(MAX_RETRIES):
+                before = seg.pos
                 try:
                     self.fetch(seg, fd)
                     break
                 except (OSError, urllib.error.URLError, IOError) as e:
+                    if seg.pos > before:          # it was making progress: fresh start
+                        delay = 1.0
+                    busy = isinstance(e, urllib.error.HTTPError) and e.code in (429, 503, 509)
+                    last = attempt == MAX_RETRIES - 1
+                    # Server says "too many connections" (or this connection keeps
+                    # failing): hand the part to the other connections.
+                    if (busy and attempt >= 1) or last:
+                        with self.lock:
+                            seg.active = False
+                        if self._drop_worker():
+                            return
+                        if last:
+                            self.error = "segment %d-%d failed: %s" % (
+                                seg.start, seg.end, e)
+                            self.stop.set()
+                            return
+                        with self.lock:
+                            seg.active = True
                     if self.stop.wait(delay):
                         break
                     delay = min(delay * 2, 30)
-                    if attempt == MAX_RETRIES - 1:
-                        self.error = "segment %d-%d failed: %s" % (
-                            seg.start, seg.end, e)
-                        self.stop.set()
             with self.lock:
                 seg.active = False
 
@@ -329,6 +355,7 @@ class Download:
             prog = threading.Thread(target=self.progress, args=(t0,), daemon=True)
             prog.start()
             if self.ranges and self.size:
+                self.live, self.dropped = self.args.connections, 0
                 ths = [threading.Thread(target=self.worker, args=(fd,), daemon=True)
                        for _ in range(self.args.connections)]
                 for t in ths:
@@ -355,6 +382,7 @@ class Download:
             return False
         if self.ranges and self.size and self.done_bytes() < self.size:
             self.save_state()
+            self.error = self.error or "download incomplete: connection closed early"
             self.log("Incomplete; rerun to resume.")
             return False
         if not (self.ranges and self.size):
